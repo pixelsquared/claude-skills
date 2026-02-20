@@ -1,0 +1,8 @@
+{
+  "name": "code-review",
+  "version": "2.0.0",
+  "description": "Three-phase multi-model consensus code review with verification using Claude sub-agents",
+  "author": {
+    "name": "Joshua Schmitt"
+  }
+}

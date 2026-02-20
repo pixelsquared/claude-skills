@@ -1,0 +1,18 @@
+{
+  "name": "joshua-plugins",
+  "owner": {
+    "name": "Joshua Schmitt"
+  },
+  "plugins": [
+    {
+      "name": "esql",
+      "source": "./plugins/esql",
+      "description": "ES|QL (Elasticsearch Query Language) skill for writing and understanding piped queries"
+    },
+    {
+      "name": "code-review",
+      "source": "./plugins/code-review",
+      "description": "Multi-model consensus code review using Claude and Claudish sub-agents"
+    }
+  ]
+}

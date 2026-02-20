@@ -1,0 +1,400 @@
+// =============================================================================
+// ES|QL Common Query Examples
+// =============================================================================
+// Ready-to-use query templates for common scenarios.
+// Replace index names and field names as needed for your environment.
+// =============================================================================
+
+
+// -----------------------------------------------------------------------------
+// BASIC EXPLORATION
+// -----------------------------------------------------------------------------
+
+// Explore index structure - see sample documents
+FROM logs-*
+| LIMIT 10
+
+// Get unique field values
+FROM logs-*
+| STATS count = COUNT(*) BY host.name
+| SORT count DESC
+| LIMIT 20
+
+// Check data time range
+FROM logs-*
+| STATS earliest = MIN(@timestamp), latest = MAX(@timestamp)
+
+
+// -----------------------------------------------------------------------------
+// FILTERING AND SEARCHING
+// -----------------------------------------------------------------------------
+
+// Filter by time range (last 24 hours)
+FROM logs-*
+| WHERE @timestamp > NOW() - 24 hours
+
+// Filter by multiple conditions
+FROM logs-*
+| WHERE @timestamp > NOW() - 1 hour
+  AND status_code >= 400
+  AND host.name LIKE "prod-*"
+
+// Full-text search
+FROM logs-*
+| WHERE MATCH(message, "error timeout connection")
+
+// Phrase search
+FROM logs-*
+| WHERE MATCH_PHRASE(message, "connection refused")
+
+// Pattern matching with LIKE
+FROM logs-*
+| WHERE url.path LIKE "/api/v%/users%"
+
+// Regex matching with RLIKE
+FROM logs-*
+| WHERE message RLIKE "error.*code:\\s*\\d+"
+
+// IN list filtering
+FROM logs-*
+| WHERE status_code IN (500, 502, 503, 504)
+
+// IP CIDR matching
+FROM network-*
+| WHERE CIDR_MATCH(source.ip, "10.0.0.0/8", "192.168.0.0/16")
+
+
+// -----------------------------------------------------------------------------
+// AGGREGATIONS
+// -----------------------------------------------------------------------------
+
+// Simple count by field
+FROM logs-*
+| STATS count = COUNT(*) BY service.name
+| SORT count DESC
+
+// Multiple aggregations
+FROM metrics-*
+| WHERE @timestamp > NOW() - 1 hour
+| STATS
+    avg_cpu = AVG(system.cpu.total.pct),
+    max_cpu = MAX(system.cpu.total.pct),
+    avg_mem = AVG(system.memory.used.pct)
+  BY host.name
+| SORT avg_cpu DESC
+
+// Percentiles
+FROM logs-*
+| WHERE @timestamp > NOW() - 1 hour
+| STATS
+    p50 = PERCENTILE(response_time_ms, 50),
+    p90 = PERCENTILE(response_time_ms, 90),
+    p99 = PERCENTILE(response_time_ms, 99)
+  BY endpoint
+
+// Count with conditions (filtered aggregations)
+FROM logs-*
+| WHERE @timestamp > NOW() - 1 hour
+| STATS
+    total = COUNT(*),
+    success = COUNT(*) WHERE status_code < 400,
+    client_errors = COUNT(*) WHERE status_code >= 400 AND status_code < 500,
+    server_errors = COUNT(*) WHERE status_code >= 500
+  BY service.name
+
+// Distinct count
+FROM events-*
+| WHERE @timestamp > NOW() - 24 hours
+| STATS unique_users = COUNT_DISTINCT(user.id) BY event.action
+
+// Time-based aggregation (time series)
+FROM metrics-*
+| WHERE @timestamp > NOW() - 6 hours
+| STATS avg_value = AVG(value) BY BUCKET(@timestamp, 5 minutes)
+| SORT bucket
+
+
+// -----------------------------------------------------------------------------
+// DATA TRANSFORMATION
+// -----------------------------------------------------------------------------
+
+// Create computed columns
+FROM logs-*
+| EVAL response_seconds = response_time_ms / 1000
+| EVAL is_error = status_code >= 400
+| KEEP @timestamp, response_seconds, is_error, message
+
+// Conditional logic with CASE
+FROM logs-*
+| EVAL severity = CASE(
+    status_code >= 500, "critical",
+    status_code >= 400, "warning",
+    status_code >= 300, "info",
+    "success"
+  )
+| STATS count = COUNT(*) BY severity
+
+// String manipulation
+FROM logs-*
+| EVAL
+    domain = RIGHT(email, LENGTH(email) - LOCATE("@", email)),
+    username = LEFT(email, LOCATE("@", email) - 1)
+| KEEP email, username, domain
+
+// Date extraction
+FROM logs-*
+| EVAL
+    hour_of_day = DATE_EXTRACT("hour", @timestamp),
+    day_of_week = DATE_EXTRACT("day_of_week", @timestamp)
+| STATS count = COUNT(*) BY hour_of_day
+| SORT hour_of_day
+
+// Type conversion
+FROM raw-events-*
+| EVAL
+    status_int = TO_INTEGER(status_code),
+    bytes_long = TO_LONG(bytes_transferred),
+    event_time = TO_DATETIME(timestamp_string)
+
+
+// -----------------------------------------------------------------------------
+// LOG PARSING
+// -----------------------------------------------------------------------------
+
+// DISSECT - delimiter-based parsing
+FROM raw-logs-*
+| DISSECT message "%{client_ip} - %{user} [%{timestamp}] \"%{method} %{path} %{protocol}\" %{status} %{bytes}"
+| EVAL status = TO_INTEGER(status)
+| WHERE status >= 400
+
+// GROK - regex-based parsing
+FROM raw-logs-*
+| GROK message "%{IP:client_ip} - - \\[%{HTTPDATE:timestamp}\\] \"%{WORD:method} %{URIPATHPARAM:request}\""
+| KEEP client_ip, timestamp, method, request
+
+
+// -----------------------------------------------------------------------------
+// TOP-N ANALYSIS
+// -----------------------------------------------------------------------------
+
+// Top 10 error-producing endpoints
+FROM logs-*
+| WHERE @timestamp > NOW() - 24 hours
+| WHERE status_code >= 500
+| STATS error_count = COUNT(*) BY url.path
+| SORT error_count DESC
+| LIMIT 10
+
+// Top users by activity
+FROM events-*
+| WHERE @timestamp > NOW() - 7 days
+| STATS
+    event_count = COUNT(*),
+    unique_actions = COUNT_DISTINCT(event.action)
+  BY user.name
+| SORT event_count DESC
+| LIMIT 25
+
+// Slowest endpoints by p95
+FROM logs-*
+| WHERE @timestamp > NOW() - 1 hour
+| STATS p95_latency = PERCENTILE(response_time_ms, 95) BY url.path
+| SORT p95_latency DESC
+| LIMIT 10
+
+
+// -----------------------------------------------------------------------------
+// ERROR ANALYSIS
+// -----------------------------------------------------------------------------
+
+// Error rate by service
+FROM logs-*
+| WHERE @timestamp > NOW() - 1 hour
+| STATS
+    total = COUNT(*),
+    errors = COUNT(*) WHERE status_code >= 500
+  BY service.name
+| EVAL error_rate_pct = ROUND(errors * 100.0 / total, 2)
+| WHERE error_rate_pct > 1
+| SORT error_rate_pct DESC
+
+// Error trends over time
+FROM logs-*
+| WHERE @timestamp > NOW() - 24 hours
+| WHERE status_code >= 500
+| STATS error_count = COUNT(*) BY BUCKET(@timestamp, 1 hour), service.name
+| SORT bucket, service.name
+
+// Most common error messages
+FROM logs-*
+| WHERE @timestamp > NOW() - 1 hour
+| WHERE log.level == "error"
+| STATS count = COUNT(*) BY error.message
+| SORT count DESC
+| LIMIT 20
+
+
+// -----------------------------------------------------------------------------
+// SECURITY ANALYSIS
+// -----------------------------------------------------------------------------
+
+// Failed authentication attempts
+FROM auth-logs-*
+| WHERE @timestamp > NOW() - 24 hours
+| WHERE event.outcome == "failure"
+| STATS
+    failed_attempts = COUNT(*),
+    targeted_users = COUNT_DISTINCT(user.name)
+  BY source.ip
+| WHERE failed_attempts > 5
+| SORT failed_attempts DESC
+
+// Unusual access patterns (off-hours)
+FROM access-logs-*
+| WHERE @timestamp > NOW() - 7 days
+| EVAL hour = DATE_EXTRACT("hour", @timestamp)
+| WHERE hour < 6 OR hour > 22
+| STATS count = COUNT(*) BY user.name, hour
+| SORT count DESC
+
+// External connections (non-RFC1918)
+FROM network-*
+| WHERE @timestamp > NOW() - 1 hour
+| WHERE NOT CIDR_MATCH(destination.ip, "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8")
+| STATS
+    connections = COUNT(*),
+    bytes_out = SUM(destination.bytes)
+  BY source.ip, destination.ip
+| SORT bytes_out DESC
+| LIMIT 50
+
+
+// -----------------------------------------------------------------------------
+// INFRASTRUCTURE MONITORING
+// -----------------------------------------------------------------------------
+
+// CPU usage by host
+FROM metrics-*
+| WHERE @timestamp > NOW() - 1 hour
+| WHERE metricset.name == "cpu"
+| STATS
+    avg_cpu = AVG(system.cpu.total.pct),
+    max_cpu = MAX(system.cpu.total.pct)
+  BY host.name
+| WHERE avg_cpu > 0.8
+| SORT avg_cpu DESC
+
+// Memory pressure
+FROM metrics-*
+| WHERE @timestamp > NOW() - 1 hour
+| WHERE metricset.name == "memory"
+| STATS avg_mem_pct = AVG(system.memory.used.pct) BY host.name
+| WHERE avg_mem_pct > 0.9
+| SORT avg_mem_pct DESC
+
+// Disk usage trending
+FROM metrics-*
+| WHERE @timestamp > NOW() - 24 hours
+| WHERE metricset.name == "filesystem"
+| STATS
+    avg_used_pct = AVG(system.filesystem.used.pct)
+  BY BUCKET(@timestamp, 1 hour), host.name, system.filesystem.mount_point
+| SORT bucket, host.name
+
+
+// -----------------------------------------------------------------------------
+// APPLICATION PERFORMANCE
+// -----------------------------------------------------------------------------
+
+// Latency by endpoint
+FROM apm-*
+| WHERE @timestamp > NOW() - 1 hour
+| STATS
+    avg_duration = AVG(transaction.duration.us),
+    p50 = PERCENTILE(transaction.duration.us, 50),
+    p95 = PERCENTILE(transaction.duration.us, 95),
+    throughput = COUNT(*)
+  BY transaction.name
+| EVAL avg_duration_ms = avg_duration / 1000
+| SORT avg_duration_ms DESC
+
+// Error rate by transaction
+FROM apm-*
+| WHERE @timestamp > NOW() - 1 hour
+| STATS
+    total = COUNT(*),
+    errors = COUNT(*) WHERE transaction.result != "success"
+  BY transaction.name
+| EVAL error_rate = ROUND(errors * 100.0 / total, 2)
+| WHERE total > 100
+| SORT error_rate DESC
+
+// Dependency latency
+FROM apm-*
+| WHERE @timestamp > NOW() - 1 hour
+| WHERE span.type == "external"
+| STATS
+    avg_duration = AVG(span.duration.us),
+    call_count = COUNT(*)
+  BY span.destination.service.name
+| SORT avg_duration DESC
+
+
+// -----------------------------------------------------------------------------
+// DATA ENRICHMENT
+// -----------------------------------------------------------------------------
+
+// Enrich with geo data
+FROM network-*
+| ENRICH geoip-database ON source.ip WITH geo.country_name, geo.city_name
+| STATS connections = COUNT(*) BY geo.country_name
+| SORT connections DESC
+| LIMIT 20
+
+// Enrich with user context
+FROM app-events-*
+| ENRICH user-directory ON user.id WITH user.department, user.role
+| STATS events = COUNT(*) BY user.department, event.action
+
+
+// -----------------------------------------------------------------------------
+// MULTI-VALUE HANDLING
+// -----------------------------------------------------------------------------
+
+// Expand tags to rows
+FROM logs-*
+| MV_EXPAND tags
+| STATS count = COUNT(*) BY tags
+| SORT count DESC
+
+// Work with arrays
+FROM events-*
+| EVAL
+    tag_count = MV_COUNT(tags),
+    first_tag = MV_FIRST(tags),
+    all_tags = MV_CONCAT(tags, ", ")
+| KEEP @timestamp, tag_count, first_tag, all_tags
+
+
+// -----------------------------------------------------------------------------
+// DEBUGGING AND TESTING
+// -----------------------------------------------------------------------------
+
+// Test functions with ROW
+ROW
+  test_string = "Hello, World!",
+  test_number = 42,
+  test_date = "2024-01-15T10:30:00Z"
+| EVAL
+    lower = TO_LOWER(test_string),
+    doubled = test_number * 2,
+    parsed_date = TO_DATETIME(test_date),
+    hour = DATE_EXTRACT("hour", parsed_date)
+
+// Check field presence and types
+FROM my-index-*
+| LIMIT 1
+| EVAL
+    has_timestamp = @timestamp IS NOT NULL,
+    has_message = message IS NOT NULL
+| KEEP has_*

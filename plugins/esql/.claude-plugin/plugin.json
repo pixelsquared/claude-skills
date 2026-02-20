@@ -1,0 +1,8 @@
+{
+  "name": "esql",
+  "version": "1.0.0",
+  "description": "ES|QL (Elasticsearch Query Language) skill for writing and understanding piped queries",
+  "author": {
+    "name": "Joshua Schmitt"
+  }
+}
